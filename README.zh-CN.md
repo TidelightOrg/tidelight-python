@@ -12,7 +12,7 @@
 ## 安装
 
 ```sh
-python -m pip install tidelight==0.1.2
+python -m pip install tidelight==0.1.3
 ```
 
 请将项目 API 密钥保存在可信的服务器端代码中。行情请求需要 `market:read` 权限；研究请求需要 `research:run`；Webhook 请求需要 `alerts:manage`。

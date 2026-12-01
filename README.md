@@ -13,7 +13,7 @@ The official Python client supports tokenized-equity market listings, asynchrono
 ## Install
 
 ```sh
-python -m pip install tidelight==0.1.2
+python -m pip install tidelight==0.1.3
 ```
 
 Keep the project API key in trusted server code. Market calls require `market:read`; research calls require `research:run`; webhook calls require `alerts:manage`.
