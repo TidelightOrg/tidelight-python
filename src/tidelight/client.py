@@ -10,7 +10,7 @@ import re
 import time
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Literal, TypedDict, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -45,6 +45,21 @@ class InstrumentPage:
     request_id: str
 
 
+class ResearchAnswerSection(TypedDict):
+    ticker: str
+    text: str
+    sourceUrls: list[str]
+
+
+class _RequiredResearchAnswer(TypedDict):
+    status: Literal["answered", "partial", "unavailable"]
+    sections: list[ResearchAnswerSection]
+
+
+class ResearchAnswer(_RequiredResearchAnswer, total=False):
+    limitation: str
+
+
 @dataclass(frozen=True)
 class ResearchJob:
     job_id: str
@@ -59,6 +74,24 @@ class ResearchJob:
     completed_at: str | None
     retry_at: str | None
     request_id: str
+
+
+    @property
+    def answer(self) -> ResearchAnswer | None:
+        value = self.result.get("answer") if self.result else None
+        if not isinstance(value, dict) or value.get("status") not in ("answered", "partial", "unavailable"):
+            return None
+        if not isinstance(value.get("sections"), list):
+            return None
+        for section in value["sections"]:
+            if not isinstance(section, dict) or not isinstance(section.get("ticker"), str) or not isinstance(section.get("text"), str):
+                return None
+            urls = section.get("sourceUrls")
+            if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
+                return None
+        if "limitation" in value and not isinstance(value["limitation"], str):
+            return None
+        return cast(ResearchAnswer, value)
 
 
 def _canonical_json(value: Any) -> str:
@@ -267,6 +300,21 @@ class Client:
         if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
             raise ValueError("idempotency_key must be 8 to 128 valid characters.")
         return self._job_request("/research/jobs", "POST", {"ticker": ticker}, idempotency_key)
+
+    def submit_research_answer(self, ticker: str, question: str, idempotency_key: str, *, context_job_id: str | None = None) -> dict[str, Any]:
+        if not isinstance(ticker, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9.]{0,9}", ticker):
+            raise ValueError("ticker must be a supported stock symbol.")
+        if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
+            raise ValueError("idempotency_key must be 8 to 128 valid characters.")
+        normalized = " ".join(question.split()) if isinstance(question, str) else ""
+        if not 5 <= len(normalized) <= 500:
+            raise ValueError("question must be 5 to 500 characters.")
+        if context_job_id is not None and (not isinstance(context_job_id, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", context_job_id, re.I)):
+            raise ValueError("Invalid context research job ID.")
+        body = {"ticker": ticker, "question": normalized}
+        if context_job_id is not None:
+            body["context_job_id"] = context_job_id
+        return self._job_request("/research/answers", "POST", body, idempotency_key)
 
     def research_with_agentkey(self, query: str, *, ticker: str | None = None) -> dict[str, Any]:
         if not isinstance(query, str) or not 5 <= len(query.strip()) <= 500:
