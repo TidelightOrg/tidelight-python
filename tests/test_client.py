@@ -134,7 +134,7 @@ class ClientTests(unittest.TestCase):
             if request.get_method() == "POST":
                 return FakeResponse({"job_id": job_id, "status": "queued", "duplicate": False, "request_id": "r1"})
             if request.get_method() == "GET":
-                return FakeResponse({"job_id": job_id, "ticker": "NVDA", "status": "complete", "attempts": 1, "max_attempts": 3, "result": {"type": "company_snapshot"}, "error": None, "created_at": "2026-01-01T00:00:00Z", "started_at": None, "completed_at": "2026-01-01T00:01:00Z", "retry_at": None, "request_id": "r2"})
+                return FakeResponse({"job_id": job_id, "ticker": "NVDA", "status": "complete", "attempts": 1, "max_attempts": 3, "result": {"type": "company_snapshot", "answer": {"status": "partial", "sections": [{"ticker": "NVDA", "text": "Revenue increased last quarter.", "sourceUrls": ["https://www.sec.gov/example"]}]}}, "error": None, "created_at": "2026-01-01T00:00:00Z", "started_at": None, "completed_at": "2026-01-01T00:01:00Z", "retry_at": None, "request_id": "r2"})
             return FakeResponse({"job_id": job_id, "status": "cancelled", "request_id": "r3"})
 
         client = Client(KEY, opener=opener)
@@ -146,7 +146,26 @@ class ClientTests(unittest.TestCase):
         job = client.get_research_job(job_id)
         self.assertEqual(job.status, "complete")
         self.assertEqual(job.result["type"], "company_snapshot")
+        self.assertEqual(job.answer["status"], "partial")
+        self.assertEqual(job.answer["sections"][0]["sourceUrls"], ["https://www.sec.gov/example"])
         self.assertEqual(client.cancel_research_job(job_id)["status"], "cancelled")
+
+
+    def test_submit_research_answer_forwards_owned_context_id(self):
+        job_id = "10000000-0000-4000-8000-000000000001"
+        calls = []
+
+        def opener(request, **_kwargs):
+            calls.append(request)
+            return FakeResponse({"job_id": job_id, "status": "queued"})
+
+        client = Client("tl_test_" + "x" * 43, opener=opener)
+        with self.assertRaises(ValueError):
+            client.submit_research_answer("NVDA", "bad", "stable-key-1")
+        self.assertEqual(client.submit_research_answer("NVDA", " What  changed? ", "stable-key-1", context_job_id=job_id)["job_id"], job_id)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].full_url.endswith("/v1/research/answers"))
+        self.assertEqual(json.loads(calls[0].data), {"ticker": "NVDA", "question": "What changed?", "context_job_id": job_id})
 
     def test_research_job_validates_before_network(self):
         client = Client(KEY, opener=lambda *_args, **_kwargs: self.fail("transport called"))
